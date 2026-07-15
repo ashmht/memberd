@@ -77,28 +77,23 @@ test, not an archaeology project.
 - **Dead letters**: signed-but-unmappable payloads are archived, never
   silently dropped, and the provider gets a 200 so it stops retrying.
 
-## Adversarial review pass — 4 bugs found & fixed
+## Known edge cases
 
-The initial build passed typecheck and 23 tests. A hostile re-read plus a
-stateful model-based fuzzer found four real bugs before any interviewer could:
+Non-obvious cases that are handled and covered by regression tests:
 
-1. **Stripe un-cancel silently dropped.** `cancel_at_period_end → false`
-   normalized to `plan_changed`, which never restored `canceled → active`.
-   A member who canceled and changed their mind stayed canceled forever —
-   silent revenue loss. Fix: payloads carry `autoRenew`; the fold honors it.
-2. **Phantom revocation target.** `charge.refunded` without a `subscription`
-   reference fell back to the charge id, "revoking" a subscription that
-   doesn't exist while the real one kept access. Fix: unresolvable charge
-   events dead-letter for human/backfill resolution.
-3. **Partial refunds revoked full access.** Stripe fires `charge.refunded`
-   for partial refunds too; only `refunded: true` (fully refunded) revokes.
-4. **Field lost in the store round-trip.** The `autoRenew` fix (bug 1) passed
-   in the pure fold but failed through the store: `eventsFor()` rebuilt
-   events from SQLite and the column didn't exist, so reprojection silently
-   dropped the field. Caught by the regression test; the class of bug is now
-   guarded by the model-based fuzzer, which asserts
-   `store.projection == deriveProjection(acceptedEvents)` after **every step**
-   of random ingest/redeliver/reconcile interleavings.
+1. **Un-cancel is honored.** Stripe's `cancel_at_period_end → false` restores
+   `canceled → active`. Payloads carry `autoRenew`; the fold reads it
+   directly rather than inferring intent from event type alone.
+2. **Unresolvable charge events dead-letter.** `charge.refunded` without a
+   `subscription` reference never falls back to revoking by charge id — it
+   dead-letters for backfill instead of hitting the wrong subscription.
+3. **Only full refunds revoke.** Stripe fires `charge.refunded` for partial
+   refunds too; only `refunded: true` triggers revocation.
+4. **Store round-trip preserves every projection field.** Guarded by a
+   model-based fuzzer that asserts `store.projection ==
+   deriveProjection(acceptedEvents)` after every step of randomized
+   ingest/redeliver/reconcile interleavings — not just the pure in-memory
+   fold.
 
 ## Layout
 
@@ -125,7 +120,7 @@ npm run typecheck   # tsc --strict, noUncheckedIndexedAccess, exactOptionalPrope
 npm test            # 42 tests incl. ~1,250 property/fuzz executions
 ```
 
-## Deliberate scope cuts (and what production adds)
+## Out of scope
 
 - **HTTP framework**: the edge is framework-agnostic (`handleStripeWebhook` /
   `handleAppleNotification` take raw bytes + headers); binding to Express or
